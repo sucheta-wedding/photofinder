@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Family Photo Finder</title>
+<style>
+:root{--bg:#faf9f6;--card:#fff;--ink:#1f1f1f;--mute:#6b6b6b;--line:#e3e0d8;--accent:#c4552d;--ok:#2d7a4f}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#201f1e;--ink:#eee;--mute:#9a9a96;--line:#333230;--accent:#e8805a;--ok:#5cc38a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:24px;margin:0 0 4px}
+.sub{color:var(--mute);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.card h2{font-size:14px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute)}
+label{display:block;font-size:13px;color:var(--mute);margin:8px 0 4px}
+input[type=text],input[type=password]{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+select{padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+details{font-size:13px;color:var(--mute);margin-top:8px}
+details ol{margin:6px 0 0;padding-left:20px}
+.selfies{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.selfies img{width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:10px 0 6px}
+.bar>div{height:100%;width:0;background:var(--accent);transition:width .15s}
+.status{font-size:13px;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:12px}
+.tile{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);text-decoration:none;color:inherit}
+.tile img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+.tile div{padding:6px 8px;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile b{color:var(--ok)}
+.err{color:#c0392b;font-size:13px;margin-top:8px}
+.note{font-size:13px;color:var(--mute);margin-top:8px}
+input[type=range]{width:220px;accent-color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Drive Photo Finder</h1>
+<p class="sub" id="subText">Scan a folder once to build a face index, then find your photos in seconds. Everything runs in this page, and the index is a file you keep yourself.</p>
+
+<div class="card" id="card1">
+  <h2>1 · Drive folder</h2>
+  <label for="folder">Folder link</label>
+  <input type="text" id="folder" placeholder="https://drive.google.com/drive/folders/...">
+  <label for="key">Google API key (saved in this browser only)</label>
+  <input type="password" id="key" placeholder="AIza...">
+  <details>
+    <summary>How to get an API key (about 2 minutes)</summary>
+    <ol>
+      <li>Open console.cloud.google.com and create a project.</li>
+      <li>APIs &amp; Services → Library → enable <b>Google Drive API</b>.</li>
+      <li>APIs &amp; Services → Credentials → Create credentials → <b>API key</b>.</li>
+    </ol>
+  </details>
+</div>
+
+<div class="card" id="card2">
+  <h2>2 · Face index</h2>
+  <div class="status" id="restore" style="display:none;margin-bottom:8px"></div>
+  <div class="row">
+    <input type="file" id="idxfile" accept=".json,application/json" multiple>
+  </div>
+  <div class="status" id="idxInfo" style="margin-top:6px">No index loaded yet. Load a saved index file, or build one below.</div>
+  <div class="row" style="margin-top:12px">
+    <button id="build">Build / update index</button>
+    <button class="ghost" id="stop" disabled>Stop</button>
+    <button class="ghost" id="dl" disabled>Download index</button>
+    <button class="ghost" id="saveDrive">Save index to Drive</button>
+    <select id="speed">
+      <option value="acc" selected>Accurate (recommended for the index)</option>
+      <option value="bal">Balanced</option>
+      <option value="fast">Fast</option>
+      <option value="turbo">Turbo (may miss small faces)</option>
+    </select>
+    <span class="status" id="models">Loading face models…</span>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <span class="status">Only index photos</span>
+    <input type="text" id="from" placeholder="1" style="width:80px">
+    <span class="status">to</span>
+    <input type="text" id="to" placeholder="all" style="width:80px">
+    <span class="status">(optional: split the job across devices, then load all the partial files here to merge them)</span>
+  </div>
+  <div class="bar"><div id="prog"></div></div>
+  <div class="status" id="status">Waiting.</div>
+  <div class="err" id="err"></div>
+  <div class="note">Building only scans photos that are not in the index yet, so it also works as an update. Progress is saved in this browser as it goes. Download the index when it finishes and keep the file in your own Drive.</div>
+</div>
+
+<div class="card" id="card3">
+  <h2>3 · Your selfies</h2>
+  <div class="row">
+    <input type="file" id="selfie" accept="image/*" multiple>
+    <button class="ghost" id="camBtn" type="button">📷 Take a selfie</button>
+    <button class="ghost" id="clearSelfies" type="button">Clear</button>
+  </div>
+  <div class="status" id="selfieCount">Add 1 to 3 clear, front-facing photos of only you. Different lighting helps.</div>
+  <div id="camBox" style="display:none;margin-top:10px">
+    <video id="cam" autoplay playsinline muted style="width:100%;max-width:320px;border-radius:10px;transform:scaleX(-1);background:#000"></video>
+    <div class="row" style="margin-top:8px">
+      <button id="snap" type="button">Capture</button>
+      <button class="ghost" id="camClose" type="button">Close camera</button>
+    </div>
+  </div>
+  <div class="selfies" id="selfiePrev"></div>
+  <div class="err" id="selfieErr"></div>
+</div>
+
+<div class="card" id="card4">
+  <h2>4 · Find my photos</h2>
+  <div class="row">
+    <button id="find">Find my photos</button>
+    <label id="autoLbl" style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="autoupd" checked> Scan photos added since the index was built</label>
+  </div>
+  <div class="status" id="fstatus" style="margin-top:8px"></div>
+  <div class="err" id="ferr"></div>
+</div>
+
+<div class="card">
+  <h2>Matches</h2>
+  <div class="row">
+    <label style="margin:0" for="thr">Strictness</label>
+    <input type="range" id="thr" min="0.35" max="0.7" step="0.01" value="0.5">
+    <span class="status" id="thrVal">0.50</span>
+    <span class="status">(lower = stricter, fewer false matches)</span>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button class="ghost" id="copy" disabled>Copy match links</button>
+    <span class="status" id="count">0 matches</span>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
+const MODEL_TAG = 'face-api-1.7.12';
+
+let index = new Map();          // photo id -> array of Float32Array(128)
+let listing = [];               // current folder listing
+let selfieDescs = [], scored = [];
+let stopFlag = false, busy = false, dirty = false, modelsReady = false;
+let lastSavedCount = 0;
+
+/* ===== FAMILY SETUP: paste your values between the quotes ===== */
+const CONFIG = {
+  FOLDER_URL: '',        // the photographer's folder link
+  API_KEY: '',           // Google API key (Drive API)
+  INDEX_FOLDER_URL: '',  // YOUR "indexfolder" link in Drive (shared: anyone with the link can view)
+  CLIENT_ID: ''          // Google OAuth client ID, only needed by you (admin) to save the index
+};
+/* =============================================================== */
+const LOCKED = !!(CONFIG.FOLDER_URL && CONFIG.API_KEY);
+const getFolder = () => CONFIG.FOLDER_URL || $('folder').value;
+const getKey = () => (CONFIG.API_KEY || $('key').value).trim();
+const ADMIN = location.hash === '#admin';
+const FAMILY = LOCKED && !!CONFIG.INDEX_FOLDER_URL && !ADMIN;
+if (LOCKED) $('card1').style.display = 'none';
+if (FAMILY) {
+  $('card2').style.display = 'none';
+  $('autoLbl').style.display = 'none';
+  $('autoupd').checked = false;
+  $('subText').textContent = 'Add your selfie and your photos from the folder appear in seconds.';
+  $('card3').querySelector('h2').textContent = '1 · Your selfie';
+  $('card4').querySelector('h2').textContent = '2 · Find my photos';
+}
+if (ADMIN && CONFIG.CLIENT_ID) { const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; document.head.appendChild(sc); }
+else { try { $('key').value = localStorage.getItem('dpf_key') || ''; $('folder').value = localStorage.getItem('dpf_folder') || ''; } catch (e) {} }
+
+/* ---------- small helpers ---------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function setStatus(t) { $('status').textContent = t; $('fstatus').textContent = t; }
+function setErr(t) { $('err').textContent = t || ''; $('ferr').textContent = t || ''; }
+function setProg(p) { $('prog').style.width = p + '%'; }
+function faceCount() { let n = 0; for (const f of index.values()) n += f.length; return n; }
+function updateIdxInfo() {
+  $('idxInfo').textContent = index.size
+    ? `Index: ${index.size} photos · ${faceCount()} faces` + (dirty ? ' · unsaved changes, download it to keep them' : '')
+    : 'No index loaded yet. Load a saved index file, or build one below.';
+  $('dl').disabled = !index.size;
+}
+function setBusy(b) {
+  busy = b;
+  $('build').disabled = b; $('find').disabled = b; $('stop').disabled = !b;
+}
+function folderId(s) {
+  const m = s.match(/folders\/([\w-]+)/) || s.match(/[?&]id=([\w-]+)/);
+  return m ? m[1] : (/^[\w-]{15,}$/.test(s.trim()) ? s.trim() : null);
+}
+function loadImg(src, cors) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    if (cors) i.crossOrigin = 'anonymous';
+    i.onload = () => res(i);
+    i.onerror = () => rej(new Error('image load failed'));
+    i.src = src;
+  });
+}
+window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+/* ---------- models ---------- */
+(async () => {
+  try {
+    try { await faceapi.tf.setBackend('webgl'); await faceapi.tf.ready(); } catch (e) {}
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+    ]);
+    modelsReady = true;
+    $('models').textContent = 'Models ready.';
+  } catch (e) {
+    $('models').textContent = 'Could not load face models. Check your internet connection and reload.';
+  }
+})();
+const ssdOpts = () => new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 });
+
+/* ---------- index (de)serialisation ---------- */
+function enc(f) {
+  const i16 = new Int16Array(128);
+  for (let k = 0; k < 128; k++) i16[k] = Math.max(-32768, Math.min(32767, Math.round(f[k] * 10000)));
+  const u8 = new Uint8Array(i16.buffer);
+  let s = '';
+  for (let k = 0; k < u8.length; k += 0x2000) s += String.fromCharCode.apply(null, u8.subarray(k, k + 0x2000));
+  return btoa(s);
+}
+function dec(b) {
+  const s = atob(b), u8 = new Uint8Array(s.length);
+  for (let k = 0; k < s.length; k++) u8[k] = s.charCodeAt(k);
+  const i16 = new Int16Array(u8.buffer), f = new Float32Array(128);
+  for (let k = 0; k < 128; k++) f[k] = i16[k] / 10000;
+  return f;
+}
+function serialize() {
+  const photos = {};
+  for (const [id, faces] of index) photos[id] = faces.map(enc);
+  return JSON.stringify({ v: 1, model: MODEL_TAG, folder: folderId(getFolder()) || '', updated: new Date().toISOString(), photos });
+}
+function mergeIndex(obj) {
+  if (!obj || obj.v !== 1 || !obj.photos) throw new Error('Not a valid index file.');
+  if (obj.model && obj.model !== MODEL_TAG) throw new Error('This index was made with a different face model and cannot be used.');
+  let added = 0;
+  for (const [id, arr] of Object.entries(obj.photos)) {
+    if (!index.has(id)) { index.set(id, arr.map(dec)); added++; }
+  }
+  return added;
+}
+
+/* ---------- saved progress (IndexedDB) ---------- */
+function idbOpen() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('dpf', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbSet(k, v) {
+  const db = await idbOpen();
+  return new Promise((res, rej) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+}
+async function idbGet(k) {
+  const db = await idbOpen();
+  return new Promise((res, rej) => { const tx = db.transaction('kv', 'readonly'); const q = tx.objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+}
+async function autosave() {
+  try { await idbSet('index', serialize()); lastSavedCount = index.size; } catch (e) {}
+}
+(async () => {
+  try {
+    const saved = await idbGet('index');
+    if (!saved) return;
+    const obj = JSON.parse(saved);
+    const n = Object.keys(obj.photos || {}).length;
+    if (!n) return;
+    const box = $('restore');
+    box.style.display = 'block';
+    box.innerHTML = `Saved progress found in this browser (${n} photos). `;
+    const b = document.createElement('button');
+    b.className = 'ghost'; b.textContent = 'Restore it';
+    b.onclick = () => { try { mergeIndex(obj); dirty = true; updateIdxInfo(); box.style.display = 'none'; } catch (e) { setErr(e.message); } };
+    box.appendChild(b);
+  } catch (e) {}
+})();
+
+/* ---------- load / download index ---------- */
+$('idxfile').addEventListener('change', async e => {
+  setErr('');
+  const files = [...e.target.files];
+  e.target.value = '';
+  let total = 0;
+  for (const f of files) {
+    try {
+      const obj = JSON.parse(await f.text());
+      const fid = folderId(getFolder());
+      if (obj.folder && fid && obj.folder !== fid) setErr('Warning: ' + f.name + ' was built for a different folder link.');
+      total += mergeIndex(obj);
+    } catch (err) { setErr(f.name + ': ' + err.message); }
+  }
+  updateIdxInfo();
+  if (total) setStatus(`Loaded ${total} new photos into the index.`);
+});
+
+$('dl').addEventListener('click', () => {
+  const blob = new Blob([serialize()], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'folder-index.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  dirty = false; updateIdxInfo();
+});
+
+/* ---------- Drive listing ---------- */
+async function apiGet(url) {
+  let lastErr = 'unknown error';
+  for (let a = 0; a < 5; a++) {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 25000);
+    try {
+      const r = await fetch(url, { signal: ac.signal });
+      clearTimeout(t);
+      if (r.ok) return await r.json();
+      let m = String(r.status);
+      try { m = (await r.json()).error.message; } catch (e) {}
+      lastErr = m;
+      const retryable = r.status === 429 || r.status >= 500 || (r.status === 403 && /rate|quota/i.test(m));
+      if (!retryable) throw new Error('Drive API: ' + m);
+    } catch (e) {
+      clearTimeout(t);
+      if (e.message && e.message.startsWith('Drive API')) throw e;
+      lastErr = e.name === 'AbortError' ? 'request timed out' : e.message;
+    }
+    setStatus(`Drive is slow or busy (${lastErr}). Retrying…`);
+    await sleep(1000 * 2 ** a);
+  }
+  throw new Error('Drive API: ' + lastErr + '. Wait a minute and try again.');
+}
+
+async function listAll(rootId, key, out) {
+  const queue = [rootId];
+  let active = 0, failure = null;
+  const show = () => setStatus(`Listing folder… ${out.length} photos found · ${queue.length + active} folder(s) left`);
+  async function listOne(id) {
+    let token = '';
+    do {
+      const q = encodeURIComponent(`'${id}' in parents and trashed=false`);
+      const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,thumbnailLink,webViewLink)');
+      const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true&key=${key}` + (token ? `&pageToken=${token}` : '');
+      const d = await apiGet(url);
+      for (const f of d.files) {
+        if (f.mimeType === 'application/vnd.google-apps.folder') queue.push(f.id);
+        else if (f.mimeType.startsWith('image/')) out.push(f);
+      }
+      token = d.nextPageToken || '';
+      show();
+    } while (token && !stopFlag);
+  }
+  await new Promise((resolve, reject) => {
+    const pump = () => {
+      if (failure) return reject(failure);
+      if (stopFlag) return resolve();
+      while (active < 4 && queue.length) {
+        const id = queue.shift(); active++;
+        listOne(id).catch(e => { failure = e; }).finally(() => { active--; pump(); });
+      }
+      if (!active && !queue.length) resolve();
+    };
+    pump();
+  });
+}
+
+async function listFolder(id, key) {
+  const out = [];
+  await listAll(id, key, out);
+  if (stopFlag) throw new Error('Stopped while listing the folder.');
+  if (!out.length) throw new Error('No photos found. Is the folder public ("Anyone with the link")?');
+  out.sort((a, b) => a.id < b.id ? -1 : 1);
+  listing = out;
+  return out;
+}
+
+/* ---------- scanning ---------- */
+async function getImage(f, key, size) {
+  if (f.thumbnailLink) {
+    try { return await loadImg(f.thumbnailLink.replace(/=s\d+$/, '=s' + size), true); } catch (e) {}
+  }
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media&supportsAllDrives=true&key=${key}`);
+  if (!r.ok) throw new Error('download failed');
+  return await loadImg(URL.createObjectURL(await r.blob()));
+}
+
+async function scanFiles(files, key) {
+  const cfg = { turbo: { size: 400, tiny: true, input: 320 }, fast: { size: 640, tiny: true, input: 512 }, bal: { size: 800, tiny: false }, acc: { size: 1200, tiny: false } }[$('speed').value];
+  const dopts = cfg.tiny ? new faceapi.TinyFaceDetectorOptions({ inputSize: cfg.input, scoreThreshold: 0.4 }) : ssdOpts();
+  const W = 8, pending = new Map();
+  const kick = i => { if (i < files.length && !pending.has(i)) pending.set(i, getImage(files[i], key, cfg.size).catch(() => null)); };
+  for (let i = 0; i < Math.min(W, files.length); i++) kick(i);
+  let done = 0, skipped = 0;
+  const t0 = Date.now();
+  for (let i = 0; i < files.length && !stopFlag; i++) {
+    const img = await pending.get(i);
+    pending.delete(i); kick(i + W);
+    done++;
+    if (!img) skipped++;
+    else {
+      try {
+        const dets = await faceapi.detectAllFaces(img, dopts).withFaceLandmarks().withFaceDescriptors();
+        index.set(files[i].id, dets.map(d => Float32Array.from(d.descriptor)));
+        dirty = true;
+      } catch (e) { skipped++; }
+    }
+    if (done % 10 === 0 || done === files.length) {
+      setProg(done / files.length * 100);
+      const eta = Math.round((Date.now() - t0) / done * (files.length - done) / 60000);
+      setStatus(`Scanned ${done} of ${files.length} new photos` + (skipped ? ` (${skipped} skipped)` : '') + (done < files.length ? ` · about ${eta} min left` : ''));
+      updateIdxInfo();
+    }
+    if (index.size - lastSavedCount >= 250) await autosave();
+  }
+  await autosave();
+  updateIdxInfo();
+  return { done, skipped, total: files.length };
+}
+
+function preflight() {
+  const id = folderId(getFolder()), key = getKey();
+  if (!modelsReady) throw new Error('Face models are still loading.');
+  if (!id) throw new Error(LOCKED ? 'The folder link in the page setup is not valid.' : 'That does not look like a Drive folder link.');
+  if (!key) throw new Error(LOCKED ? 'The API key in the page setup is missing.' : 'Please paste your Google API key.');
+  if (!LOCKED) { try { localStorage.setItem('dpf_key', key); localStorage.setItem('dpf_folder', $('folder').value); } catch (e) {} }
+  return { id, key };
+}
+
+async function withWakeLock(fn) {
+  let wl = null;
+  try { wl = await navigator.wakeLock.request('screen'); } catch (e) {}
+  try { return await fn(); } finally { try { if (wl) wl.release(); } catch (e) {} }
+}
+
+/* ---------- build / update index ---------- */
+$('build').addEventListener('click', async () => {
+  setErr(''); setProg(0);
+  let ctx;
+  try { ctx = preflight(); } catch (e) { return setErr(e.message); }
+  if (ADMIN && CONFIG.CLIENT_ID && !haveToken()) { try { await requestToken(); } catch (e) { setErr(e.message + ' You can still build, then download the index.'); } }
+  stopFlag = false; setBusy(true);
+  try {
+    await withWakeLock(async () => {
+      const files = await listFolder(ctx.id, ctx.key);
+      const total = files.length;
+      const from = Math.max(1, parseInt($('from').value) || 1), to = Math.min(total, parseInt($('to').value) || total);
+      const inRange = files.slice(from - 1, to);
+      if (!inRange.length) throw new Error(`The range is empty. The folder has ${total} photos.`);
+      const todo = inRange.filter(f => !index.has(f.id));
+      if (!todo.length) { setProg(100); setStatus(`Index is up to date (${inRange.length} photos checked).`); return; }
+      const r = await scanFiles(todo, ctx.key);
+      setStatus((stopFlag ? 'Stopped. ' : 'Done. ') + `Added ${r.done - r.skipped} photos to the index.`);
+      if (ADMIN && CONFIG.CLIENT_ID) {
+        try { if (!(await saveToDrive(false))) setStatus('Done. Click "Save index to Drive" to store it.'); }
+        catch (e) { setErr(e.message + ' Click "Save index to Drive" to retry, or download the index.'); }
+      } else if (dirty) setStatus('Done. Download the index to keep it.');
+    });
+  } catch (e) { setErr(e.message); }
+  setBusy(false); updateIdxInfo();
+});
+$('stop').addEventListener('click', () => { stopFlag = true; });
+
+/* ---------- selfies ---------- */
+const MAX_SELFIES = 3;
+function selfieStatus() {
+  $('selfieCount').textContent = selfieDescs.length
+    ? `${selfieDescs.length} of ${MAX_SELFIES} selfies added. More angles and lighting improve matching.`
+    : 'Add 1 to 3 clear, front-facing photos of only you. Different lighting helps.';
+}
+async function addSelfie(img) {
+  $('selfieErr').textContent = '';
+  if (!modelsReady) { $('selfieErr').textContent = 'Face models are still loading. Try again in a moment.'; return false; }
+  if (selfieDescs.length >= MAX_SELFIES) { $('selfieErr').textContent = `You can add up to ${MAX_SELFIES} selfies. Use Clear to start over.`; return false; }
+  const dets = await faceapi.detectAllFaces(img, ssdOpts()).withFaceLandmarks().withFaceDescriptors();
+  if (!dets.length) { $('selfieErr').textContent = 'No face found in that photo. Try again with the face centred and well lit.'; return false; }
+  dets.sort((a, b) => b.detection.box.area - a.detection.box.area);
+  selfieDescs.push(Float32Array.from(dets[0].descriptor));
+  const th = document.createElement('img');
+  th.src = img.src;
+  $('selfiePrev').appendChild(th);
+  selfieStatus();
+  return true;
+}
+$('selfie').addEventListener('change', async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  for (const f of files) {
+    if (selfieDescs.length >= MAX_SELFIES) break;
+    try { await addSelfie(await loadImg(URL.createObjectURL(f))); } catch (err) { $('selfieErr').textContent = 'Could not read that image.'; }
+  }
+  if (FAMILY && selfieDescs.length) runFind();
+});
+let camStream = null;
+function closeCam() {
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  $('camBox').style.display = 'none';
+}
+$('camBtn').addEventListener('click', async () => {
+  $('selfieErr').textContent = '';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('selfieErr').textContent = 'Camera is not available here. Upload a photo instead.'; return;
+  }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 960 } } });
+    $('cam').srcObject = camStream;
+    $('camBox').style.display = 'block';
+  } catch (e) {
+    $('selfieErr').textContent = 'Could not open the camera. Allow camera access in the browser, or upload a photo instead.';
+  }
+});
+$('camClose').addEventListener('click', closeCam);
+$('snap').addEventListener('click', async () => {
+  const v = $('cam');
+  if (!v.videoWidth) return;
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  const img = await loadImg(c.toDataURL('image/jpeg', 0.92));
+  const ok = await addSelfie(img);
+  if (selfieDescs.length >= MAX_SELFIES) closeCam();
+  if (FAMILY && ok) runFind();
+});
+$('clearSelfies').addEventListener('click', () => {
+  selfieDescs = [];
+  $('selfiePrev').innerHTML = '';
+  $('selfieErr').textContent = '';
+  selfieStatus();
+});
+
+/* ---------- search ---------- */
+function dist(a, b) {
+  let s = 0;
+  for (let k = 0; k < 128; k++) { const d = a[k] - b[k]; s += d * d; }
+  return Math.sqrt(s);
+}
+
+function render() {
+  const t = parseFloat($('thr').value);
+  $('thrVal').textContent = t.toFixed(2);
+  const hits = scored.filter(s => s.d <= t).sort((a, b) => a.d - b.d);
+  $('count').textContent = hits.length + ' match' + (hits.length === 1 ? '' : 'es');
+  $('copy').disabled = !hits.length;
+  $('grid').innerHTML = '';
+  for (const h of hits) {
+    const a = document.createElement('a');
+    a.className = 'tile'; a.target = '_blank'; a.rel = 'noopener';
+    a.href = h.f.webViewLink || `https://drive.google.com/file/d/${h.f.id}/view`;
+    const src = h.f.thumbnailLink ? h.f.thumbnailLink.replace(/=s\d+$/, '=s400') : '';
+    const name = h.f.name.replace(/[<>&"]/g, '');
+    a.innerHTML = `<img loading="lazy" src="${src}" alt=""><div><b>${((1 - h.d) * 100).toFixed(0)}%</b> · ${name}</div>`;
+    $('grid').appendChild(a);
+  }
+}
+$('thr').addEventListener('input', render);
+
+$('copy').addEventListener('click', async () => {
+  const t = parseFloat($('thr').value);
+  const links = scored.filter(s => s.d <= t).sort((a, b) => a.d - b.d).map(s => s.f.webViewLink || `https://drive.google.com/file/d/${s.f.id}/view`).join('\n');
+  try { await navigator.clipboard.writeText(links); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy match links', 1500); } catch (e) { prompt('Copy these links:', links); }
+});
+
+async function runFind() {
+  if (busy) return;
+  setErr(''); setProg(0);
+  if (FAMILY && indexLoading) return setErr('Still loading the photo index. Please wait a moment and try again.');
+  let ctx;
+  try { ctx = preflight(); } catch (e) { return setErr(e.message); }
+  if (!selfieDescs.length) return setErr('Add at least one selfie with a detectable face.');
+  if (!index.size && !$('autoupd').checked) return setErr(FAMILY ? 'The photo index is not available yet. Please ask the person who set this up.' : 'The index is empty. Load an index file or build one first.');
+  stopFlag = false; setBusy(true);
+  try {
+    await withWakeLock(async () => {
+      const files = (FAMILY && listing.length) ? listing : await listFolder(ctx.id, ctx.key);
+      if ($('autoupd').checked) {
+        const todo = files.filter(f => !index.has(f.id));
+        if (todo.length) {
+          if (todo.length > 300 && !confirm(`${todo.length} photos are not in the index and will be scanned first. This can take a while. Continue?`)) throw new Error('Cancelled.');
+          await scanFiles(todo, ctx.key);
+        }
+      }
+      if (stopFlag) { setStatus('Stopped.'); return; }
+      const byId = new Map(files.map(f => [f.id, f]));
+      scored = [];
+      for (const [id, faces] of index) {
+        const f = byId.get(id);
+        if (!f || !faces.length) continue;
+        let best = Infinity;
+        for (const fc of faces) for (const s of selfieDescs) best = Math.min(best, dist(fc, s));
+        if (best < 0.7) scored.push({ f, d: best });
+      }
+      setProg(100);
+      setStatus(`Searched ${index.size} indexed photos.`);
+      render();
+    });
+  } catch (e) { setErr(e.message); }
+  setBusy(false); updateIdxInfo();
+}
+$('find').addEventListener('click', runFind);
+
+/* ---------- read the index from your Drive "indexfolder" ---------- */
+let indexLoading = false;
+async function loadRemoteIndex() {
+  const fid = folderId(CONFIG.INDEX_FOLDER_URL || '');
+  if (!fid) throw new Error('INDEX_FOLDER_URL in the page setup is not valid.');
+  setStatus('Loading the photo index…');
+  const q = encodeURIComponent(`'${fid}' in parents and name='folder-index.json' and trashed=false`);
+  const d = await apiGet(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=${encodeURIComponent('modifiedTime desc')}&fields=files(id,name,modifiedTime)&pageSize=1&supportsAllDrives=true&includeItemsFromAllDrives=true&key=${getKey()}`);
+  if (!d.files.length) throw new Error('No folder-index.json found in the index folder yet.');
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${d.files[0].id}?alt=media&supportsAllDrives=true&key=${getKey()}`);
+  if (!r.ok) throw new Error('Could not download the index. Is the index folder shared with "Anyone with the link"?');
+  mergeIndex(await r.json());
+  updateIdxInfo();
+}
+
+/* ---------- admin: save the index to your Drive ---------- */
+let gToken = null, gTokenExp = 0, tokenClient = null;
+const haveToken = () => gToken && Date.now() < gTokenExp - 60000;
+function requestToken() {
+  return new Promise((resolve, reject) => {
+    if (!CONFIG.CLIENT_ID) return reject(new Error('Add CLIENT_ID in the page setup to save to Drive.'));
+    if (!window.google || !google.accounts) return reject(new Error('Google sign-in did not load. Check your connection.'));
+    if (!tokenClient) tokenClient = google.accounts.oauth2.initTokenClient({ client_id: CONFIG.CLIENT_ID, scope: 'https://www.googleapis.com/auth/drive', callback: () => {} });
+    tokenClient.callback = resp => {
+      if (resp.error) return reject(new Error('Google sign-in failed: ' + resp.error));
+      gToken = resp.access_token; gTokenExp = Date.now() + (parseInt(resp.expires_in) || 3600) * 1000;
+      resolve();
+    };
+    tokenClient.error_callback = () => reject(new Error('Google sign-in was closed or blocked.'));
+    tokenClient.requestAccessToken();
+  });
+}
+async function gfetch(url, opts = {}) {
+  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + gToken } });
+  if (!r.ok) { let m = String(r.status); try { m = (await r.json()).error.message; } catch (e) {} throw new Error('Drive: ' + m); }
+  return r.json();
+}
+async function saveToDrive(interactive) {
+  const fid = folderId(CONFIG.INDEX_FOLDER_URL || '');
+  if (!fid) throw new Error('Add INDEX_FOLDER_URL in the page setup.');
+  if (!index.size) throw new Error('The index is empty, nothing to save.');
+  if (!haveToken()) { if (!interactive) return false; await requestToken(); }
+  setStatus('Saving index to your Drive folder…');
+  const body = serialize();
+  const q = encodeURIComponent(`'${fid}' in parents and name='folder-index.json' and trashed=false`);
+  const ex = await gfetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&supportsAllDrives=true&includeItemsFromAllDrives=true`);
+  if (ex.files.length) {
+    await gfetch(`https://www.googleapis.com/upload/drive/v3/files/${ex.files[0].id}?uploadType=media&supportsAllDrives=true`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body });
+  } else {
+    const b = 'dpf' + Date.now();
+    const meta = JSON.stringify({ name: 'folder-index.json', parents: [fid], mimeType: 'application/json' });
+    const mp = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`;
+    await gfetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: mp });
+  }
+  dirty = false; updateIdxInfo();
+  setStatus('Index saved to your Drive folder.');
+  return true;
+}
+$('saveDrive').addEventListener('click', async () => {
+  setErr('');
+  try { await saveToDrive(true); } catch (e) { setErr(e.message); }
+});
+
+/* ---------- start-up: load the shared index (and the folder listing for family) ---------- */
+if (LOCKED && CONFIG.INDEX_FOLDER_URL) {
+  indexLoading = true;
+  (async () => {
+    try {
+      try { await loadRemoteIndex(); }
+      catch (e) { if (FAMILY) throw e; setErr('Could not load the saved index (' + e.message + '). You can load a file instead.'); }
+      if (FAMILY) {
+        stopFlag = false;
+        await listFolder(folderId(getFolder()), getKey());
+        setStatus(`Ready. ${index.size} photos indexed. Add your selfie to find your photos.`);
+      } else if (index.size) setStatus('Saved index loaded from Drive.');
+    } catch (e) { setErr(e.message); }
+    finally { indexLoading = false; updateIdxInfo(); }
+  })();
+}
+</script>
+</body>
+</html>
