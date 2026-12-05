@@ -231,6 +231,33 @@
       display: none !important
     }
 
+    #overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(0, 0, 0, .55);
+      display: flex;
+      align-items: center;
+      justify-content: center
+    }
+
+    .obox {
+      background: var(--card);
+      color: var(--ink);
+      padding: 18px 26px;
+      border-radius: 12px;
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, .35);
+      font-weight: 600
+    }
+
+    .obox .spin {
+      width: 28px;
+      height: 28px
+    }
+
     .spin {
       display: inline-block;
       width: 18px;
@@ -354,6 +381,20 @@
 
     .vbtn:disabled {
       opacity: .5
+    }
+
+    .vtop select {
+      background: rgba(255, 255, 255, .16);
+      color: #fff;
+      border: 0;
+      border-radius: 8px;
+      padding: 8px;
+      font: inherit;
+      max-width: 42vw
+    }
+
+    .vtop option {
+      color: #000
     }
 
     .vstage {
@@ -520,8 +561,8 @@
       <h2>Matches</h2>
       <div class="row">
         <label style="margin:0" for="thr">Strictness</label>
-        <input type="range" id="thr" min="0.35" max="0.7" step="0.01" value="0.5">
-        <span class="status" id="thrVal">0.50</span>
+        <input type="range" id="thr" min="0.35" max="0.7" step="0.01" value="0.40">
+        <span class="status" id="thrVal">0.40</span>
         <span class="status">(lower = stricter, fewer false matches)</span>
       </div>
       <div class="row" style="margin-top:10px">
@@ -545,9 +586,18 @@
     </div>
   </main>
 
+  <div id="overlay" hidden>
+    <div class="obox"><span class="spin"></span><span id="ovTxt">Loading…</span></div>
+  </div>
+
   <div id="viewer" hidden>
     <div class="vtop">
       <span id="vcount"></span><span class="vspace"></span>
+      <select id="vq" title="Preview quality">
+        <option value="auto">Quality: Auto</option>
+        <option value="low">Quality: Low (saves data)</option>
+        <option value="high">Quality: High</option>
+      </select>
       <button class="vbtn" id="vdl" type="button">Download</button>
       <button class="vbtn" id="vclose" type="button" aria-label="Close">✕</button>
     </div>
@@ -602,9 +652,15 @@
     function setStatus(t) { $('status').textContent = t; $('fstatus').textContent = t; }
     function setErr(t) { $('err').textContent = t || ''; $('ferr').textContent = t || ''; }
     function setProg(p) { $('prog').style.width = p + '%'; }
-    let loadCount = 0;
-    function showLoad(t) { loadCount++; $('gridLoadTxt').textContent = t; $('gridLoad').hidden = false; }
-    function hideLoad() { loadCount = Math.max(0, loadCount - 1); if (!loadCount) $('gridLoad').hidden = true; }
+    let loadCount = 0, ovCount = 0;
+    function showLoad(t, ov) {
+      loadCount++; $('gridLoadTxt').textContent = t; $('gridLoad').hidden = false;
+      if (ov || FAMILY) { ovCount++; $('ovTxt').textContent = t; $('overlay').hidden = false; }
+    }
+    function hideLoad(ov) {
+      loadCount = Math.max(0, loadCount - 1); if (!loadCount) $('gridLoad').hidden = true;
+      if (ov || FAMILY) { ovCount = Math.max(0, ovCount - 1); if (!ovCount) $('overlay').hidden = true; }
+    }
     function faceCount() { let n = 0; for (const f of index.values()) n += f.length; return n; }
     function updateIdxInfo() {
       $('idxInfo').textContent = index.size
@@ -906,15 +962,25 @@
         ? `${selfieDescs.length} of ${MAX_SELFIES} selfies added. More angles and lighting improve matching.`
         : 'Add 1 to 3 clear, front-facing photos of only you. Different lighting helps.';
     }
+    function shrink(img, max) {
+      max = max || 1024;
+      const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      const k = Math.min(1, max / Math.max(w, h));
+      if (k === 1) return img;
+      const c = document.createElement('canvas');
+      c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c;
+    }
     async function addSelfie(img) {
-      showLoad('Checking your selfie…');
-      try { return await addSelfieInner(img); } finally { hideLoad(); }
+      showLoad('Checking your selfie…', true);
+      try { return await addSelfieInner(img); } finally { hideLoad(true); }
     }
     async function addSelfieInner(img) {
       $('selfieErr').textContent = '';
       if (!modelsReady) { $('selfieErr').textContent = 'Face models are still loading. Try again in a moment.'; return false; }
       if (selfieDescs.length >= MAX_SELFIES) { $('selfieErr').textContent = `You can add up to ${MAX_SELFIES} selfies. Use Clear to start over.`; return false; }
-      const dets = await faceapi.detectAllFaces(img, ssdOpts()).withFaceLandmarks().withFaceDescriptors();
+      const dets = await faceapi.detectAllFaces(shrink(img), ssdOpts()).withFaceLandmarks().withFaceDescriptors();
       if (!dets.length) { $('selfieErr').textContent = 'No face found in that photo. Try again with the face centred and well lit.'; return false; }
       dets.sort((a, b) => b.detection.box.area - a.detection.box.area);
       selfieDescs.push(Float32Array.from(dets[0].descriptor));
@@ -927,10 +993,14 @@
     $('selfie').addEventListener('change', async e => {
       const files = [...e.target.files];
       e.target.value = '';
-      for (const f of files) {
-        if (selfieDescs.length >= MAX_SELFIES) break;
-        try { await addSelfie(await loadImg(URL.createObjectURL(f))); } catch (err) { $('selfieErr').textContent = 'Could not read that image.'; }
-      }
+      if (!files.length) return;
+      showLoad('Reading your photo…', true);
+      try {
+        for (const f of files) {
+          if (selfieDescs.length >= MAX_SELFIES) break;
+          try { await addSelfie(await loadImg(URL.createObjectURL(f))); } catch (err) { $('selfieErr').textContent = 'Could not read that image.'; }
+        }
+      } finally { hideLoad(true); }
       if (FAMILY && selfieDescs.length) runFind();
     });
     let camStream = null;
@@ -983,6 +1053,25 @@
 
     function webUrl(f) {
       return f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s2000') : `https://drive.google.com/thumbnail?id=${f.id}&sz=w2000`;
+    }
+    // Adaptive preview quality: always show a light 800px preview first, then upgrade to 1600px
+    // only when the connection looks fast (or the person chose High).
+    function thumbAt(f, n) {
+      return f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s' + n) : `https://drive.google.com/thumbnail?id=${f.id}&sz=w${n}`;
+    }
+    const preloaded = new Set();
+    let loadEma = null;   // smoothed load time (ms) of the light preview
+    function noteLoad(dt) { loadEma = loadEma === null ? dt : 0.5 * loadEma + 0.5 * dt; }
+    function connSlow() {
+      const c = navigator.connection;
+      return !!c && (c.saveData === true || /^(slow-2g|2g|3g)$/.test(c.effectiveType || ''));
+    }
+    function wantHD() {
+      const m = $('vq').value;
+      if (m === 'low') return false;
+      if (m === 'high') return true;
+      if (connSlow()) return false;
+      return loadEma !== null && loadEma < 500;
     }
     function updateDlBtn() {
       const n = sel.size;
@@ -1122,16 +1211,32 @@
       $('vmsg').textContent = '';
       img.classList.remove('on');
       $('vspin').hidden = false;
-      img.onload = () => { if (my === vi) { img.classList.add('on'); $('vspin').hidden = true; } };
+      const lowUrl = thumbAt(f, 800), wasPreloaded = preloaded.has(lowUrl), t0 = performance.now();
+      img.onload = () => {
+        if (my !== vi) return;
+        img.classList.add('on'); $('vspin').hidden = true;
+        if (!wasPreloaded) noteLoad(performance.now() - t0);
+        if (wantHD()) {
+          const hiUrl = thumbAt(f, 1600), hi = new Image();
+          hi.onload = () => { if (my === vi) { img.onload = null; img.src = hiUrl; $('vcount').textContent = `${vi + 1} / ${hits.length} · HD`; } };
+          hi.src = hiUrl;
+        }
+      };
       img.onerror = () => { if (my === vi) { $('vspin').hidden = true; $('vmsg').textContent = 'Could not load this photo.'; } };
-      img.src = webUrl(f);
-      [vi - 1, vi + 1].forEach(k => { if (hits[k]) { const p = new Image(); p.src = webUrl(hits[k].f); } });
+      img.src = lowUrl;
+      const nxt = hits[vi + 1];
+      if (nxt) {
+        const u = thumbAt(nxt.f, 800);
+        if (!preloaded.has(u)) { preloaded.add(u); const p = new Image(), t1 = performance.now(); p.onload = () => noteLoad(performance.now() - t1); p.src = u; }
+      }
       $('vprev').style.visibility = vi > 0 ? 'visible' : 'hidden';
       $('vnext').style.visibility = vi < hits.length - 1 ? 'visible' : 'hidden';
     }
     function openViewer(i) { vi = i; $('viewer').hidden = false; document.body.style.overflow = 'hidden'; showV(); }
     function closeViewer() { $('viewer').hidden = true; document.body.style.overflow = ''; $('vimg').removeAttribute('src'); vi = -1; }
     function stepV(d) { const n = vi + d; if (n >= 0 && n < hits.length) { vi = n; showV(); } }
+    try { const q = localStorage.getItem('dpf_q'); if (q) $('vq').value = q; } catch (e) { }
+    $('vq').addEventListener('change', () => { try { localStorage.setItem('dpf_q', $('vq').value); } catch (e) { } if (vi >= 0) showV(); });
     $('vclose').addEventListener('click', closeViewer);
     $('vprev').addEventListener('click', () => stepV(-1));
     $('vnext').addEventListener('click', () => stepV(1));
