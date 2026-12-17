@@ -6,7 +6,7 @@ window.APP_CONFIG = {
   INDEX_FOLDER_URL: 'https://drive.google.com/drive/folders/1ho8quemf81-d6rRau92_ZgVMc-W_mC-w?usp=drive_link',  // YOUR "indexfolder" link in Drive (shared: anyone with the link can view)
   CLIENT_ID: '954437906602-bu1lnll86p1dlpegt684q775eke80r04.apps.googleusercontent.com',          // Google OAuth client ID, only needed by you (admin) to save the index
   MODEL: 'faceapi',  // 'insightface' (default), 'mobilefacenet' or 'faceres'
-  MIN_FACE: 25,          // ignore faces smaller than this many pixels when indexing
+  MIN_FACE: 40,          // ignore faces smaller than this many pixels when indexing
 
   // Optional: lets people sign in with Google so their face fingerprint is remembered.
   // Paste the web-app config from Firebase (Project settings > Your apps). Leave as null to turn accounts off.
